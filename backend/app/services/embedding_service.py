@@ -7,6 +7,7 @@ EMBEDDING_DIMENSIONS = 768
 
 
 def _get_embeddings_client() -> GoogleGenerativeAIEmbeddings:
+    """Initialize the LangChain Google Gemini embeddings client using GEMINI_API_KEY."""
     settings = get_settings()
     if not settings.gemini_api_key:
         raise ValueError("GEMINI_API_KEY is not configured.")

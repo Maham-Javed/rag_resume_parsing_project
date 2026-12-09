@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { UserRole } from '../types';
 
+/** Authentication page supporting email/password sign-in and role-based account sign-up. */
 export function Login() {
   const { profile, loading, signIn, signUp } = useAuth();
   const navigate = useNavigate();

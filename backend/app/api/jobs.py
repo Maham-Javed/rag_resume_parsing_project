@@ -11,6 +11,7 @@ router = APIRouter(prefix="/api/jobs", tags=["Jobs"])
 
 
 def _to_job_response(row: dict) -> JobResponse:
+    """Convert a database row from public.jobs into a JobResponse API model."""
     return JobResponse(
         id=str(row["id"]),
         created_by=str(row["created_by"]),

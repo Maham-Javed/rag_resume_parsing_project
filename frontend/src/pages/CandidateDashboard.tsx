@@ -11,6 +11,7 @@ import {
 import { ProcessingStatus, Resume } from '../types';
 import { ResumeUpload } from '../components/ResumeUpload';
 
+/** Map a resume processing status to its corresponding CSS badge class. */
 function statusBadgeClass(status: ProcessingStatus): string {
   switch (status) {
     case 'Completed':
@@ -24,6 +25,7 @@ function statusBadgeClass(status: ProcessingStatus): string {
   }
 }
 
+/** Candidate home screen for uploading PDF resumes, polling status, and viewing results. */
 export function CandidateDashboard() {
   const { session } = useAuth();
   const [resumes, setResumes] = useState<Resume[]>([]);

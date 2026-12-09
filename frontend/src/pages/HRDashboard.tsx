@@ -6,6 +6,7 @@ import { fetchHRJobs, updateJob } from '../services/api';
 import { Job } from '../types';
 import { JobCard } from '../components/JobCard';
 
+/** HR home screen listing posted jobs with active/inactive toggles and candidate links. */
 export function HRDashboard() {
   const { session } = useAuth();
   const [jobs, setJobs] = useState<Job[]>([]);

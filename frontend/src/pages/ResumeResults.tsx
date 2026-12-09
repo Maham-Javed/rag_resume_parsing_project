@@ -6,6 +6,7 @@ import { fetchResumeDetails, fetchResumeResults } from '../services/api';
 import { Resume, ResumeResult, VerdictType } from '../types';
 import { ScoreCard } from '../components/ScoreCard';
 
+/** Candidate page showing all AI job matching results for a resume with filter and sort controls. */
 export function ResumeResults() {
   const { resumeId } = useParams<{ resumeId: string }>();
   const { session } = useAuth();

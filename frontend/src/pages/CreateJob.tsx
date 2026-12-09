@@ -4,6 +4,7 @@ import { ArrowLeft } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { createJob } from '../services/api';
 
+/** HR form page for creating a new job posting and generating its Gemini embedding. */
 export function CreateJob() {
   const { session } = useAuth();
   const navigate = useNavigate();

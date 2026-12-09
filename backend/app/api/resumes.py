@@ -14,12 +14,14 @@ MAX_RESUME_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
 
 
 def _sanitize_filename(filename: str) -> str:
+    """Strip directory paths and unsafe characters from an uploaded filename."""
     base = filename.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
     cleaned = re.sub(r"[^A-Za-z0-9._-]", "_", base)
     return cleaned or "resume.pdf"
 
 
 def _to_resume_response(row: dict) -> ResumeResponse:
+    """Convert a database row from public.resumes into a ResumeResponse API model."""
     return ResumeResponse(
         id=str(row["id"]),
         candidate_id=str(row["candidate_id"]),

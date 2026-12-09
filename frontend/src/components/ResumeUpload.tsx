@@ -1,11 +1,13 @@
 import { ChangeEvent, FormEvent, useState } from 'react';
 import { Upload } from 'lucide-react';
 
+/** Props for the ResumeUpload component. */
 interface ResumeUploadProps {
   onUpload: (file: File) => Promise<void>;
   uploading: boolean;
 }
 
+/** PDF resume upload form with client-side extension and 10 MB file size validation. */
 export function ResumeUpload({ onUpload, uploading }: ResumeUploadProps) {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);

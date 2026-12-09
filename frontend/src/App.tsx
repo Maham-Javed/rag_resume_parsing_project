@@ -44,6 +44,7 @@ function ProtectedRoute({
   );
 }
 
+/** Redirects root and unknown paths to the user's role dashboard or /login. */
 function HomeRedirect() {
   const { profile, loading } = useAuth();
   if (loading) {
@@ -55,6 +56,7 @@ function HomeRedirect() {
   return <Navigate to={profile.role === 'HR' ? '/hr' : '/candidate'} replace />;
 }
 
+/** Root application component configuring ErrorBoundary, AuthProvider, and role routes. */
 function App() {
   return (
     <ErrorBoundary>

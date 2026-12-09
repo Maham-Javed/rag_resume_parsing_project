@@ -4,6 +4,7 @@ import { supabase } from '../services/supabase';
 import { fetchCurrentUser, signUpUser } from '../services/api';
 import { UserProfile, UserRole } from '../types';
 
+/** Shape of authentication state and actions exposed by useAuth(). */
 interface AuthContextValue {
   session: Session | null;
   profile: UserProfile | null;
@@ -15,6 +16,10 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
+/**
+ * Provides Supabase Auth session state, user role profile, and auth actions
+ * (signIn, signUp, signOut) to the React component tree.
+ */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -97,6 +102,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 }
 
+/** Hook to access the current authentication session, profile, and auth methods. */
 export function useAuth(): AuthContextValue {
   const ctx = useContext(AuthContext);
   if (!ctx) {

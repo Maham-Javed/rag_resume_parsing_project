@@ -1,5 +1,6 @@
 import { ScoreStatus, VerdictType } from '../types';
 
+/** Props for the reusable ScoreCard component shared by HR and Candidate views. */
 interface ScoreCardProps {
   title: string;
   subtitle?: string;
@@ -12,6 +13,7 @@ interface ScoreCardProps {
   status: ScoreStatus;
 }
 
+/** Map an AI verdict to its corresponding CSS badge class. */
 function verdictBadgeClass(verdict: VerdictType | null): string {
   switch (verdict) {
     case 'Strong Match':
@@ -25,6 +27,7 @@ function verdictBadgeClass(verdict: VerdictType | null): string {
   }
 }
 
+/** Displays separate AI Evaluation and Semantic Similarity scores, verdict, and evidence. */
 export function ScoreCard({
   title,
   subtitle,

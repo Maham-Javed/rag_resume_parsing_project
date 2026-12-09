@@ -1,12 +1,14 @@
 import { Link } from 'react-router-dom';
 import { Job } from '../types';
 
+/** Props for the JobCard component. */
 interface JobCardProps {
   job: Job;
   onToggleActive: (job: Job) => void;
   updating?: boolean;
 }
 
+/** Card displaying an HR job posting summary, embedding status, and actions. */
 export function JobCard({ job, onToggleActive, updating = false }: JobCardProps) {
   return (
     <div className="card stack-sm">

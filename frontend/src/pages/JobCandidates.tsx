@@ -6,6 +6,7 @@ import { fetchJobCandidates, fetchJobDetails } from '../services/api';
 import { Job, JobCandidate, VerdictType } from '../types';
 import { ScoreCard } from '../components/ScoreCard';
 
+/** HR page displaying AI-ranked candidates for a job with verdict filtering and score sorting. */
 export function JobCandidates() {
   const { jobId } = useParams<{ jobId: string }>();
   const { session } = useAuth();

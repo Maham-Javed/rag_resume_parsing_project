@@ -1,6 +1,7 @@
 import { LogOut } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
+/** Top navigation bar displaying app branding, user role badge, and sign-out button. */
 export function Navbar() {
   const { profile, signOut } = useAuth();
 

@@ -7,6 +7,8 @@ ScoreStatus = Literal["Pending", "Completed", "Failed"]
 
 
 class WorkExperienceItem(BaseModel):
+    """Single work experience entry extracted from a candidate's resume."""
+
     role: str = ""
     company: str = ""
     duration: str = ""
@@ -14,12 +16,16 @@ class WorkExperienceItem(BaseModel):
 
 
 class EducationItem(BaseModel):
+    """Single education record extracted from a candidate's resume."""
+
     degree: str = ""
     institution: str = ""
     year: str = ""
 
 
 class ProjectItem(BaseModel):
+    """Single project entry extracted from a candidate's resume."""
+
     name: str = ""
     description: str = ""
     technologies: list[str] = Field(default_factory=list)

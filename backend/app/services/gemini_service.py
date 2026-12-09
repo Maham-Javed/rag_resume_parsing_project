@@ -18,6 +18,7 @@ T = TypeVar("T", bound=BaseModel)
 
 
 def _get_chat_model(model_name: str) -> ChatGoogleGenerativeAI:
+    """Create a LangChain ChatGoogleGenerativeAI instance for the specified Gemini model."""
     settings = get_settings()
     if not settings.gemini_api_key:
         raise ValueError("GEMINI_API_KEY is not configured.")
