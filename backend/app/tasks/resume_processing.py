@@ -1,6 +1,7 @@
 import json
 import logging
 import math
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from supabase import Client
 
@@ -132,17 +133,24 @@ def process_resume_task(resume_id: str, file_path: str) -> None:
         # 4. Match against all active jobs using pgvector RPC
         matching_jobs = find_matching_active_jobs(client, resume_embedding)
 
-        # 5. Evaluate candidate against each active job
-        for job in matching_jobs:
-            _evaluate_and_save_score(
-                client=client,
-                resume_id=resume_id,
-                parsed_data=parsed_data,
-                job_id=str(job["job_id"]),
-                job_title=job["title"],
-                job_description=job["description"],
-                similarity_score=float(job.get("similarity_score") or 0.0),
-            )
+        # 5. Evaluate candidate against each active job using bounded concurrency
+        if matching_jobs:
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                futures = [
+                    pool.submit(
+                        _evaluate_and_save_score,
+                        client,
+                        resume_id,
+                        parsed_data,
+                        str(job["job_id"]),
+                        job["title"],
+                        job["description"],
+                        float(job.get("similarity_score") or 0.0),
+                    )
+                    for job in matching_jobs
+                ]
+                for future in as_completed(futures):
+                    future.result()
 
         client.table("resumes").update({"processing_status": "Completed"}).eq(
             "id", resume_id
@@ -176,6 +184,7 @@ def evaluate_job_against_existing_resumes(
             .eq("processing_status", "Completed")
             .execute()
         )
+        tasks = []
         for resume in resumes_resp.data or []:
             parsed_data = resume.get("parsed_data")
             raw_embedding = resume.get("embedding")
@@ -184,14 +193,24 @@ def evaluate_job_against_existing_resumes(
 
             resume_vec = _parse_embedding(raw_embedding)
             similarity = _cosine_similarity(resume_vec, job_embedding)
-            _evaluate_and_save_score(
-                client=client,
-                resume_id=str(resume["id"]),
-                parsed_data=parsed_data,
-                job_id=job_id,
-                job_title=job_title,
-                job_description=job_description,
-                similarity_score=similarity,
-            )
+            tasks.append((str(resume["id"]), parsed_data, similarity))
+
+        if tasks:
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                futures = [
+                    pool.submit(
+                        _evaluate_and_save_score,
+                        client,
+                        res_id,
+                        parsed_data,
+                        job_id,
+                        job_title,
+                        job_description,
+                        similarity,
+                    )
+                    for res_id, parsed_data, similarity in tasks
+                ]
+                for future in as_completed(futures):
+                    future.result()
     except Exception as exc:
         logger.exception("Failed evaluating existing resumes for job %s: %s", job_id, exc)

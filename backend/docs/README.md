@@ -50,10 +50,10 @@ sequenceDiagram
 
 | File | Responsibility |
 |---|---|
-| `app/main.py` | Initializes FastAPI app, centralized logging, global exception handler, CORS middleware (`FRONTEND_URL`), `/health`, `/api/auth/signup` (confirmed signup without email verification), `/api/auth/me`, and registers `jobs` and `resumes` routers. |
+| `app/main.py` | Initializes FastAPI app, startup `lifespan` env validation, centralized logging, global exception handler, CORS middleware (`FRONTEND_URL`), `/health`, `/api/auth/signup` (confirmed signup without email verification), `/api/auth/me`, and registers `jobs` and `resumes` routers. |
 | `app/core/config.py` | Loads environment variables (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, `FRONTEND_URL`) using `pydantic-settings`. |
 | `app/core/security.py` | Verifies Bearer JWT with Supabase Auth (`get_current_user`) with warning logs on failure, fetches role from `public.users`, and provides `require_hr` / `require_candidate` dependencies. |
-| `app/database/supabase.py` | Creates Supabase Python clients (`get_supabase_client`) and checks connection health (`check_supabase_connection`). |
+| `app/database/supabase.py` | Caches Supabase Python clients (`@lru_cache`), provides the `get_admin_supabase` FastAPI dependency, and runs a real PostgreSQL check in `check_supabase_connection`. |
 | `app/schemas/job.py` | Pydantic models for job requests/responses (`JobCreate`, `JobUpdate`, `JobResponse`). |
 | `app/schemas/resume.py` | Pydantic models for resume responses and status polling (`ResumeResponse`, `ResumeStatusResponse`). |
 | `app/schemas/score.py` | Pydantic models for structured Gemini output (`ParsedResume`, `CandidateEvaluation`) and API results (`ResumeResultResponse`, `JobCandidateResponse`). |
@@ -63,7 +63,7 @@ sequenceDiagram
 | `app/services/embedding_service.py` | Generates 768-dim embeddings via LangChain `GoogleGenerativeAIEmbeddings` (`models/gemini-embedding-001`). |
 | `app/services/gemini_service.py` | Uses LangChain `ChatPromptTemplate` + `ChatGoogleGenerativeAI` with automatic model fallback (`gemini-3.5-flash-lite` → `gemini-3.5-flash`) and `.with_structured_output()` for resume parsing and candidate evaluation. |
 | `app/services/matching_service.py` | Calls `match_jobs_for_resume` Supabase RPC to retrieve active jobs ordered by cosine similarity. |
-| `app/tasks/resume_processing.py` | Executes the background resume pipeline (`process_resume_task` with early `raw_text` persistence) and auto-evaluates existing completed resumes when HR posts a new active job (`evaluate_job_against_existing_resumes`), isolating per-job evaluation failures. |
+| `app/tasks/resume_processing.py` | Executes the background resume pipeline (`process_resume_task` with early `raw_text` persistence) and auto-evaluates existing completed resumes when HR posts a new active job (`evaluate_job_against_existing_resumes`), using bounded concurrency (`ThreadPoolExecutor(max_workers=3)`) and isolating per-job failures. |
 | `ruff.toml` | Python linting and formatting configuration (`py313`). |
 
 ---

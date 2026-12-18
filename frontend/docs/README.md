@@ -47,6 +47,7 @@ flowchart LR
 | `src/index.css` | Global stylesheet with CSS variables, layout utilities, cards, badges, forms, and responsive grids. |
 | `src/App.tsx` | Wraps routes in `<ErrorBoundary>`, defines routes (`/login`, `/hr`, `/hr/jobs/new`, `/hr/jobs/:jobId/candidates`, `/candidate`, `/candidate/resumes/:resumeId/results`), and `ProtectedRoute` role guard. |
 | `src/context/AuthContext.tsx` | Manages Supabase `session`, user `profile`, `signIn`, `signUp` (via `/api/auth/signup` without email confirmation), and `signOut`. |
+| `src/hooks/useScoreFilterAndSort.ts` | Shared hook for verdict filtering and score sorting across `JobCandidates` and `ResumeResults`. |
 | `src/services/supabase.ts` | Initializes the Supabase JS client using `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`. |
 | `src/services/api.ts` | Typed `fetch` wrapper with `authorizedFetch()` (automatic Supabase session refresh & retry on `401`), plus `signUpUser` and `retryResumeProcessing`. |
 | `src/types/index.ts` | Shared TypeScript interfaces (`UserProfile`, `Job`, `Resume`, `ResumeResult`, `JobCandidate`). |

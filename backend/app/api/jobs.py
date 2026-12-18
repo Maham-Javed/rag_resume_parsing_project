@@ -1,7 +1,8 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from supabase import Client
 
 from app.core.security import AuthenticatedUser, require_hr
-from app.database.supabase import get_supabase_client
+from app.database.supabase import get_admin_supabase
 from app.schemas.job import JobCreate, JobResponse, JobUpdate
 from app.schemas.score import JobCandidateResponse
 from app.services.embedding_service import generate_job_embedding
@@ -28,15 +29,9 @@ def create_job(
     payload: JobCreate,
     background_tasks: BackgroundTasks,
     current_user: AuthenticatedUser = Depends(require_hr),
+    client: Client = Depends(get_admin_supabase),
 ) -> JobResponse:
-    """Create a new job posting and generate its Gemini embedding."""
-    client = get_supabase_client(use_service_role=True)
-    if client is None:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Supabase client is not configured",
-        )
-
+    """Create a new job posting, generate its Gemini embedding, and score existing resumes."""
     try:
         embedding = generate_job_embedding(payload.title, payload.description)
     except Exception as exc:
@@ -85,15 +80,9 @@ def list_hr_jobs(
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     current_user: AuthenticatedUser = Depends(require_hr),
+    client: Client = Depends(get_admin_supabase),
 ) -> list[JobResponse]:
     """List jobs created by the logged-in HR user with pagination."""
-    client = get_supabase_client(use_service_role=True)
-    if client is None:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Supabase client is not configured",
-        )
-
     response = (
         client.table("jobs")
         .select("id, created_by, title, description, is_active, embedding, created_at")
@@ -110,15 +99,9 @@ def list_hr_jobs(
 def get_job(
     job_id: str,
     current_user: AuthenticatedUser = Depends(require_hr),
+    client: Client = Depends(get_admin_supabase),
 ) -> JobResponse:
     """Get details for a specific job owned by the logged-in HR user."""
-    client = get_supabase_client(use_service_role=True)
-    if client is None:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Supabase client is not configured",
-        )
-
     response = (
         client.table("jobs")
         .select("id, created_by, title, description, is_active, embedding, created_at")
@@ -144,15 +127,9 @@ def update_job(
     job_id: str,
     payload: JobUpdate,
     current_user: AuthenticatedUser = Depends(require_hr),
+    client: Client = Depends(get_admin_supabase),
 ) -> JobResponse:
     """Update a job posting and regenerate its embedding if title or description changed."""
-    client = get_supabase_client(use_service_role=True)
-    if client is None:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Supabase client is not configured",
-        )
-
     existing_resp = (
         client.table("jobs")
         .select("id, created_by, title, description, is_active, embedding, created_at")
@@ -215,15 +192,9 @@ def get_job_candidates(
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     current_user: AuthenticatedUser = Depends(require_hr),
+    client: Client = Depends(get_admin_supabase),
 ) -> list[JobCandidateResponse]:
     """Get ranked candidates evaluated against an HR user's job posting."""
-    client = get_supabase_client(use_service_role=True)
-    if client is None:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Supabase client is not configured",
-        )
-
     job_resp = (
         client.table("jobs")
         .select("id, created_by")

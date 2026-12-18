@@ -4,7 +4,9 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
-from app.database.supabase import get_supabase_client
+from supabase import Client
+
+from app.database.supabase import get_admin_supabase
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +25,7 @@ class AuthenticatedUser(BaseModel):
 
 def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    client: Client = Depends(get_admin_supabase),
 ) -> AuthenticatedUser:
     """Verify the Supabase JWT and load the user's profile and role from public.users."""
     if credentials is None or not credentials.credentials:
@@ -30,15 +33,6 @@ def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Missing authentication token",
             headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    # Use service-role client on the backend so we can query public.users reliably;
-    # authorization and ownership are strictly enforced in FastAPI dependencies below.
-    client = get_supabase_client(use_service_role=True)
-    if client is None:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Supabase client is not configured",
         )
 
     # Verify the JWT directly against Supabase Auth (supports both legacy HS256 and ECC/JWKS keys)

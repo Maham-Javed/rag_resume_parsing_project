@@ -107,20 +107,28 @@ AI_Resume_Screener/
 │   │   ├── services/          # pdf_service.py, gemini_service.py, embedding_service.py, matching_service.py
 │   │   ├── tasks/             # resume_processing.py
 │   │   └── main.py
+│   ├── docs/                  # Backend architecture & data flow docs
 │   ├── requirements.txt
+│   ├── ruff.toml
 │   └── .env.example
 ├── frontend/
+│   ├── docs/                  # Frontend architecture & navigation docs
 │   ├── src/
-│   │   ├── components/        # Navbar.tsx, JobCard.tsx, ResumeUpload.tsx, ScoreCard.tsx
+│   │   ├── components/        # ErrorBoundary.tsx, Navbar.tsx, JobCard.tsx, ResumeUpload.tsx, ScoreCard.tsx
 │   │   ├── context/           # AuthContext.tsx
+│   │   ├── hooks/             # useScoreFilterAndSort.ts
 │   │   ├── pages/             # Login.tsx, HRDashboard.tsx, CreateJob.tsx, JobCandidates.tsx, CandidateDashboard.tsx, ResumeResults.tsx
 │   │   ├── services/          # api.ts, supabase.ts
 │   │   ├── types/             # index.ts
 │   │   ├── App.tsx
+│   │   ├── index.css
 │   │   └── main.tsx
+│   ├── .prettierrc
 │   ├── package.json
 │   └── .env.example
+├── package.json               # Root concurrent dev runner (npm run dev)
 └── supabase/
+    ├── docs/                  # Database schema & RPC docs
     ├── schema.sql
     └── functions.sql
 ```
@@ -183,3 +191,12 @@ npm run dev
 This starts both servers concurrently with automatic reload on file changes:
 - **Backend (FastAPI + Uvicorn `--reload`)**: `http://localhost:8000`
 - **Frontend (React + Vite HMR)**: `http://localhost:5173`
+
+---
+
+## Production-Grade & Architecture Notes
+
+- **Supabase Client Caching & Dependency Injection**: `get_admin_supabase` injects a cached service-role client (`@lru_cache`) across all routes, and `/health` runs a real PostgreSQL query against `public.users`.
+- **Startup Validation**: FastAPI's `lifespan` checks required environment variables (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`) on startup.
+- **Bounded AI Concurrency**: `resume_processing.py` evaluates multiple jobs concurrently using `ThreadPoolExecutor(max_workers=3)` while isolating per-job failures.
+- **In-Process BackgroundTasks**: FastAPI `BackgroundTasks` is ideal for single-instance/portfolio deployments; for multi-worker production scale, move resume processing to a durable worker queue.

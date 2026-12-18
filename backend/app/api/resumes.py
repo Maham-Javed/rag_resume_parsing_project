@@ -1,9 +1,10 @@
 import re
 import uuid
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile, status
+from supabase import Client
 
 from app.core.security import AuthenticatedUser, require_candidate
-from app.database.supabase import get_supabase_client
+from app.database.supabase import get_admin_supabase
 from app.schemas.resume import ResumeResponse, ResumeStatusResponse
 from app.schemas.score import ResumeResultResponse
 from app.tasks.resume_processing import process_resume_task
@@ -39,8 +40,9 @@ async def upload_resume(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     current_user: AuthenticatedUser = Depends(require_candidate),
+    client: Client = Depends(get_admin_supabase),
 ) -> ResumeResponse:
-    """Upload a PDF resume to private storage and trigger background processing."""
+    """Upload a PDF resume to private storage and trigger background AI processing."""
     filename = file.filename or "resume.pdf"
     if not filename.lower().endswith(".pdf"):
         raise HTTPException(
@@ -74,13 +76,6 @@ async def upload_resume(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Uploaded file is not a valid PDF document.",
-        )
-
-    client = get_supabase_client(use_service_role=True)
-    if client is None:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Supabase client is not configured",
         )
 
     safe_name = _sanitize_filename(filename)
@@ -134,15 +129,9 @@ def list_candidate_resumes(
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     current_user: AuthenticatedUser = Depends(require_candidate),
+    client: Client = Depends(get_admin_supabase),
 ) -> list[ResumeResponse]:
     """List resumes uploaded by the logged-in candidate with pagination."""
-    client = get_supabase_client(use_service_role=True)
-    if client is None:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Supabase client is not configured",
-        )
-
     response = (
         client.table("resumes")
         .select(
@@ -161,15 +150,9 @@ def list_candidate_resumes(
 def get_resume(
     resume_id: str,
     current_user: AuthenticatedUser = Depends(require_candidate),
+    client: Client = Depends(get_admin_supabase),
 ) -> ResumeResponse:
     """Get details for a specific resume owned by the logged-in candidate."""
-    client = get_supabase_client(use_service_role=True)
-    if client is None:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Supabase client is not configured",
-        )
-
     response = (
         client.table("resumes")
         .select(
@@ -196,15 +179,9 @@ def get_resume(
 def get_resume_status(
     resume_id: str,
     current_user: AuthenticatedUser = Depends(require_candidate),
+    client: Client = Depends(get_admin_supabase),
 ) -> ResumeStatusResponse:
     """Check the processing status of a candidate's resume."""
-    client = get_supabase_client(use_service_role=True)
-    if client is None:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Supabase client is not configured",
-        )
-
     response = (
         client.table("resumes")
         .select("id, candidate_id, processing_status")
@@ -233,15 +210,9 @@ def retry_resume_processing(
     resume_id: str,
     background_tasks: BackgroundTasks,
     current_user: AuthenticatedUser = Depends(require_candidate),
+    client: Client = Depends(get_admin_supabase),
 ) -> ResumeStatusResponse:
     """Re-trigger background processing for a failed or pending resume."""
-    client = get_supabase_client(use_service_role=True)
-    if client is None:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Supabase client is not configured",
-        )
-
     response = (
         client.table("resumes")
         .select("id, candidate_id, file_path, processing_status")
@@ -269,15 +240,9 @@ def get_resume_results(
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     current_user: AuthenticatedUser = Depends(require_candidate),
+    client: Client = Depends(get_admin_supabase),
 ) -> list[ResumeResultResponse]:
     """Get job matching and evaluation results for a candidate's resume."""
-    client = get_supabase_client(use_service_role=True)
-    if client is None:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Supabase client is not configured",
-        )
-
     resume_resp = (
         client.table("resumes")
         .select("id, candidate_id")

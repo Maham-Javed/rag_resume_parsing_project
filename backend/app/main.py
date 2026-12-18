@@ -1,15 +1,17 @@
 import logging
+from contextlib import asynccontextmanager
 from typing import Literal
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from supabase import Client
 
 from app.api.jobs import router as jobs_router
 from app.api.resumes import router as resumes_router
 from app.core.config import get_settings
 from app.core.security import AuthenticatedUser, get_current_user
-from app.database.supabase import check_supabase_connection, get_supabase_client
+from app.database.supabase import check_supabase_connection, get_admin_supabase
 
 logging.basicConfig(
     level=logging.INFO,
@@ -19,10 +21,29 @@ logger = logging.getLogger(__name__)
 
 settings = get_settings()
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Validate required environment variables on application startup."""
+    missing = []
+    if not settings.supabase_url:
+        missing.append("SUPABASE_URL")
+    if not settings.supabase_service_role_key:
+        missing.append("SUPABASE_SERVICE_ROLE_KEY")
+    if not settings.gemini_api_key:
+        missing.append("GEMINI_API_KEY")
+    if missing:
+        logger.warning("Missing required environment variables: %s", ", ".join(missing))
+    else:
+        logger.info("Environment configuration validated successfully.")
+    yield
+
+
 app = FastAPI(
     title="AI Resume Screener & Auto-Shortlisting API",
     version="0.1.0",
     description="Backend API for AI Resume Screener & Auto-Shortlisting Tool",
+    lifespan=lifespan,
 )
 
 
@@ -67,14 +88,11 @@ class SignUpRequest(BaseModel):
 
 
 @app.post("/api/auth/signup", status_code=status.HTTP_201_CREATED, tags=["Auth"])
-def sign_up(payload: SignUpRequest) -> dict:
+def sign_up(
+    payload: SignUpRequest,
+    client: Client = Depends(get_admin_supabase),
+) -> dict:
     """Create a confirmed Supabase Auth user with unique email and role metadata."""
-    client = get_supabase_client(use_service_role=True)
-    if client is None:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Supabase client is not configured",
-        )
 
     try:
         response = client.auth.admin.create_user(

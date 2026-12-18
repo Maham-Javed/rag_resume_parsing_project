@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { SortField, useScoreFilterAndSort } from '../hooks/useScoreFilterAndSort';
 import { fetchJobCandidates, fetchJobDetails } from '../services/api';
 import { Job, JobCandidate, VerdictType } from '../types';
 import { ScoreCard } from '../components/ScoreCard';
@@ -13,10 +14,11 @@ export function JobCandidates() {
 
   const [job, setJob] = useState<Job | null>(null);
   const [candidates, setCandidates] = useState<JobCandidate[]>([]);
-  const [verdictFilter, setVerdictFilter] = useState<'All' | VerdictType>('All');
-  const [sortBy, setSortBy] = useState<'evaluation' | 'similarity'>('evaluation');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const { verdictFilter, setVerdictFilter, sortBy, setSortBy, filteredAndSorted } =
+    useScoreFilterAndSort(candidates);
 
   useEffect(() => {
     if (!session?.access_token || !jobId) return;
@@ -32,20 +34,6 @@ export function JobCandidates() {
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load candidates'))
       .finally(() => setLoading(false));
   }, [session?.access_token, jobId]);
-
-  const filteredAndSorted = useMemo(() => {
-    const filtered =
-      verdictFilter === 'All'
-        ? candidates
-        : candidates.filter((c) => c.verdict === verdictFilter);
-
-    return [...filtered].sort((a, b) => {
-      if (sortBy === 'similarity') {
-        return (b.similarity_score ?? -1) - (a.similarity_score ?? -1);
-      }
-      return (b.evaluation_score ?? -1) - (a.evaluation_score ?? -1);
-    });
-  }, [candidates, verdictFilter, sortBy]);
 
   return (
     <div className="stack-lg">
@@ -79,7 +67,7 @@ export function JobCandidates() {
           <select
             className="select"
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as 'evaluation' | 'similarity')}
+            onChange={(e) => setSortBy(e.target.value as SortField)}
           >
             <option value="evaluation">Sort by Evaluation Score</option>
             <option value="similarity">Sort by Similarity Score</option>
