@@ -1,75 +1,71 @@
 # Supabase Database, Auth & Storage Documentation
 
-## 1. Role of Supabase in the Current Architecture
+## 1. Role of Supabase in the Architecture
 
-Supabase provides three platform layers for this project:
-1. **Managed PostgreSQL + `pgvector`**: Hosts the 4 application tables (`public.users`, `public.jobs`, `public.resumes`, `public.scores`), Alembic's tracking table (`public.alembic_version`), and HNSW cosine similarity indexes.
-2. **Supabase Auth (`auth.users`)**: Manages sign-in, JWT issuance, session refresh, and user metadata (`full_name`, `role`).
-3. **Supabase Storage (`storage.buckets` / `storage.objects`)**: Stores candidate PDF resumes privately in the `resumes` bucket (`public = FALSE`).
+Supabase provides three managed platform capabilities for this project:
+1. **Managed PostgreSQL + `pgvector`**: Hosts the 4 application tables (`public.users`, `public.jobs`, `public.resumes`, `public.scores`), Alembic's migration tracking table (`public.alembic_version`), and HNSW vector similarity indexes.
+2. **Supabase Auth (`auth.users`)**: Manages sign-in, JWT issuance, token refresh, and user metadata (`full_name`, `role`).
+3. **Supabase Storage (`storage.buckets`, `storage.objects`)**: Stores candidate PDF resumes privately in the `resumes` bucket (`public = FALSE`).
 
 ### Automated Schema Management (SQLAlchemy 2.0 + Alembic)
-Previously, schema changes were applied manually from `supabase/schema.sql` and `supabase/functions.sql`. Schema management is now **fully automated with SQLAlchemy 2.0 and Alembic** inside `backend/`:
+Schema provisioning and evolution are fully automated using **SQLAlchemy 2.0** and **Alembic** in `backend/`:
 - **Source of truth**: ORM models in `backend/app/models/` and versioned migrations in `backend/alembic/versions/`.
-- **Initial migration (`backend/alembic/versions/0001_initial_schema.py`)** automatically provisions everything in one reversible revision:
-  - Enables `pgvector` (`CREATE EXTENSION IF NOT EXISTS vector`)
-  - Creates `public.users`, `public.jobs`, `public.resumes`, and `public.scores` with all check/unique constraints, B-tree indexes, and HNSW vector indexes
-  - Creates `public.match_jobs_for_resume(VECTOR(768))` for SQL/RPC backwards compatibility
-  - Automatically detects Supabase's `auth.users` and `storage.buckets` schemas to attach the `auth.users(id)` foreign key, create the `handle_new_user()` trigger, enable Row Level Security (RLS) policies, and create the private `resumes` bucket + Storage RLS policies
-- **Automatic startup migrations & concurrency safety**:
-  - When FastAPI boots with `AUTO_RUN_MIGRATIONS=true` (default) and `DATABASE_URL` configured, `backend/app/database/migrations.py` acquires a PostgreSQL advisory lock (`pg_advisory_lock`) and upgrades the database to `head`.
-- **Automatic legacy database adoption**:
-  - If your Supabase project already has the 4 tables from an earlier manual run of `supabase/schema.sql` (and no `alembic_version` table yet), the migration runner automatically detects them and stamps `0001_initial_schema` before applying any newer revisions.
-- **Role of `supabase/schema.sql` and `supabase/functions.sql`**:
-  - Kept as read-only SQL reference snapshots matching `0001_initial_schema`. Make all future schema edits in `backend/app/models/` and generate migrations with Alembic instead of editing these `.sql` files manually.
+- **Baseline migration (`backend/alembic/versions/0001_initial_schema.py`)** handles all database setup in a single reversible revision:
+  - Enables `pgvector` (`CREATE EXTENSION IF NOT EXISTS vector`).
+  - Creates `public.users`, `public.jobs`, `public.resumes`, and `public.scores` with all check/unique constraints, B-tree indexes, and HNSW cosine vector indexes.
+  - Creates `public.match_jobs_for_resume(VECTOR(768))` for SQL/RPC backwards compatibility.
+  - Automatically detects Supabase's `auth.users` and `storage.buckets` schemas to add the `auth.users(id)` foreign key, install the `handle_new_user()` trigger, enable Row Level Security (RLS) policies, and create the private `resumes` storage bucket with storage RLS policies.
+- **Startup automation & concurrency locking**:
+  - When FastAPI starts with `AUTO_RUN_MIGRATIONS=true` (default) and `DATABASE_URL` configured, `backend/app/database/migrations.py` acquires a PostgreSQL advisory lock (`pg_advisory_lock`) and runs `alembic upgrade head`.
+- **Automatic legacy adoption**:
+  - If an existing Supabase database was previously initialized manually using `supabase/schema.sql` (the 4 application tables exist without an `alembic_version` table), the migration runner automatically detects this state and stamps `0001_initial_schema` before applying newer revisions.
+- **Reference SQL snapshots**:
+  - `supabase/schema.sql` and `supabase/functions.sql` are preserved strictly as read-only SQL snapshots matching `0001_initial_schema`. Author all future schema changes in `backend/app/models/` and generate migrations with Alembic.
 
 ---
 
-## 2. How Supabase Connects to the Application
+## 2. Integration Boundaries & Data Flow
 
-```mermaid
-flowchart LR
-    FE["Frontend (React + Supabase JS)"] -->|Sign In / JWT Refresh| AUTH["Supabase Auth (auth.users)"]
-    AUTH -->|Trigger handle_new_user| USERS["public.users"]
-    BE_AUTH["Backend Auth & Storage (Supabase SDK)"] -->|Verify JWT / Create User| AUTH
-    BE_AUTH -->|Upload / Download PDFs| BUCKET["Private Storage Bucket (resumes)"]
-    BE_ORM["Backend Repositories (SQLAlchemy 2.0 + pgvector)"] -->|Pooled PostgreSQL URI + Cosine Distance| DB["Supabase PostgreSQL + pgvector"]
-    ALEMBIC["Alembic Auto-Migrations (backend/alembic)"] -->|Startup upgrade head + Advisory Lock| DB
-```
+### Component Integration
 
----
-
-## 3. Managed Tables & SQLAlchemy ORM Mapping
-
-| PostgreSQL Table | SQLAlchemy Model | Repository | Purpose |
+| Consumer | Connection Mechanism | Supabase Service Used | Purpose |
 |---|---|---|---|
-| `public.users` | `app/models/user.py` (`User`) | `UserRepository` | User profiles and roles (`HR` / `Candidate`), synced from `auth.users` by `handle_new_user()`. |
-| `public.jobs` | `app/models/job.py` (`Job`) | `JobRepository` | HR job postings with `VECTOR(768)` embeddings and `idx_jobs_embedding_hnsw` cosine index. |
-| `public.resumes` | `app/models/resume.py` (`Resume`) | `ResumeRepository` | Candidate PDF metadata, `raw_text`, `parsed_data` (`JSONB`), `VECTOR(768)` embedding, and `processing_status`. |
-| `public.scores` | `app/models/score.py` (`Score`) | `ScoreRepository` | Per `(resume_id, job_id)` similarity score, Gemini evaluation score, verdict, strengths, weaknesses, and explanation. |
-| `public.alembic_version` | Managed by Alembic | `app/database/migrations.py` | Tracks the active schema migration revision (also exposed at `GET /health`). |
+| **Frontend** (`frontend/src/services/supabase.ts`) | `@supabase/supabase-js` (Anon key) | Supabase Auth | User sign-in, session persistence, and automatic JWT refresh. |
+| **Backend Auth & Storage** (`backend/app/database/supabase.py`, `app/services/storage_service.py`) | `supabase` Python SDK (Service-role key) | Supabase Auth & Storage | Bearer JWT verification, confirmed admin user creation, and private PDF upload/download/delete in the `resumes` bucket. |
+| **Backend Data Layer** (`backend/app/database/session.py`, `app/repositories/`) | SQLAlchemy 2.0 + `psycopg` v3 (`DATABASE_URL`) | Supabase PostgreSQL + `pgvector` | Pooled CRUD queries, eager joins, native `pgvector` cosine distance matching, and PostgreSQL `ON CONFLICT` upserts. |
+| **Migration Runner** (`backend/app/database/migrations.py`, `backend/alembic/`) | Alembic + `psycopg` v3 (`DATABASE_URL`) | Supabase PostgreSQL | Advisory-locked schema upgrades, rollbacks, and legacy auto-stamping. |
 
----
-
-## 4. Data Flow (Sent & Received)
-
+### End-to-End Database & Storage Flow
 1. **Authentication Sync**:
-   - `POST /api/auth/signup` calls Supabase Auth Admin (`create_user` with `email_confirm=True` and `full_name`/`role` metadata).
-   - `handle_new_user()` trigger automatically inserts the profile row into `public.users`.
-   - Protected routes verify the Bearer JWT with Supabase Auth and load the user profile/role via SQLAlchemy (`UserRepository.get_by_id`).
-2. **Job Creation, Updates & Re-Scoring**:
-   - `POST /api/jobs` and `PATCH /api/jobs/{job_id}` generate a 768-dim Gemini embedding and persist `public.jobs` via `JobRepository`.
-   - When an active job is created, edited, or reactivated, `evaluate_job_against_existing_resumes` queries completed resumes using native PostgreSQL `pgvector` cosine distance (`Resume.embedding.cosine_distance(job_embedding)`).
-3. **Resume Upload & Background Pipeline**:
-   - `POST /api/resumes/upload` stores PDF bytes in the private `resumes` bucket via `app/services/storage_service.py` under `{candidate_id}/{uuid}_{filename}` and creates a `Pending` row via `ResumeRepository`.
-   - `process_resume_task` downloads the PDF from Storage, extracts text, runs Gemini parsing + embedding outside open DB transactions, queries active jobs using `Job.embedding.cosine_distance(resume_embedding)`, and upserts evaluations into `public.scores` via PostgreSQL `ON CONFLICT ON CONSTRAINT unique_resume_job DO UPDATE` (using one dedicated `session_scope()` per worker thread).
+   - `POST /api/auth/signup` creates a confirmed user in `auth.users` with `full_name` and `role` metadata.
+   - The `handle_new_user()` trigger automatically inserts the profile into `public.users`.
+   - Protected API endpoints verify the Bearer JWT against Supabase Auth and load the user's profile and role from `public.users` via `UserRepository.get_by_id()`.
+2. **Job Persistence & Existing-Resume Matching**:
+   - `POST /api/jobs` and `PATCH /api/jobs/{job_id}` store job details and a 768-dim Gemini embedding in `public.jobs` via `JobRepository`.
+   - Background scoring queries completed resumes directly in PostgreSQL using `Resume.embedding.cosine_distance(job_embedding)` via `ResumeRepository`.
+3. **Resume Storage, Matching & Score Upserts**:
+   - `POST /api/resumes/upload` writes PDF bytes to the private `resumes` bucket (`{candidate_id}/{uuid}_{filename}`) and inserts a `Pending` row into `public.resumes` via `ResumeRepository`.
+   - Background processing downloads the PDF from Storage, saves extracted `raw_text`, `parsed_data` (`JSONB`), and `embedding` (`VECTOR(768)`), ranks active jobs natively in PostgreSQL via `Job.embedding.cosine_distance(resume_embedding)`, and upserts Gemini evaluations into `public.scores` using `ON CONFLICT ON CONSTRAINT unique_resume_job DO UPDATE`.
 
 ---
 
-## 5. Required Environment Variables & Pooler Compatibility
+## 3. Managed Tables & ORM Mapping
 
-Set these in `backend/.env` (see `backend/.env.example`):
+| PostgreSQL Table | SQLAlchemy ORM Model | Repository | Purpose |
+|---|---|---|---|
+| `public.users` | `backend/app/models/user.py` (`User`) | `UserRepository` | User profiles and roles (`HR` / `Candidate`), synced from `auth.users` via trigger. |
+| `public.jobs` | `backend/app/models/job.py` (`Job`) | `JobRepository` | HR job postings with `VECTOR(768)` embeddings and `idx_jobs_embedding_hnsw` cosine index. |
+| `public.resumes` | `backend/app/models/resume.py` (`Resume`) | `ResumeRepository` | Candidate PDF metadata, `raw_text`, `parsed_data` (`JSONB`), `VECTOR(768)` embedding, and `processing_status`. |
+| `public.scores` | `backend/app/models/score.py` (`Score`) | `ScoreRepository` | Per `(resume_id, job_id)` similarity score, evaluation score, verdict, strengths, weaknesses, and explanation. |
+| `public.alembic_version` | Managed by Alembic | `app/database/migrations.py` | Tracks the active schema revision (reported by `GET /health`). |
 
-| Variable | Where to Find It in Supabase | Used By |
+---
+
+## 4. Required Environment Variables & Pooler Compatibility
+
+Configure these variables in `backend/.env` (see `backend/.env.example`):
+
+| Variable | Supabase Dashboard Location | Used By |
 |---|---|---|
 | `DATABASE_URL` | Project Settings → Database → Connection string (URI) | SQLAlchemy 2.0 + Alembic |
 | `SUPABASE_URL` | Project Settings → API → Project URL | Supabase Auth & Storage SDK |
@@ -77,39 +73,32 @@ Set these in `backend/.env` (see `backend/.env.example`):
 | `SUPABASE_SERVICE_ROLE_KEY` | Project Settings → API → Secret / Service-role key | Backend Auth verification, admin signup, private Storage |
 | `AUTO_RUN_MIGRATIONS` | Default `true` | Automatically runs Alembic `upgrade head` on FastAPI startup |
 
-Pooler & URI notes:
+Connection notes:
 - `postgres://` and `postgresql://` URIs are automatically normalized to `postgresql+psycopg://`.
-- **Session Pooler (port `5432`)** and **Direct connections** work out of the box.
-- **Transaction Pooler (port `6543` / `pooler.supabase.com`)** is automatically detected by `Settings.is_transaction_pooler`, disabling `psycopg` server-side prepared statements (`prepare_threshold=None`) to avoid `DuplicatePreparedStatement` errors.
+- **Session Pooler (port `5432`)** and **Direct connections** work out of the box for both SQLAlchemy and Alembic.
+- **Transaction Pooler (port `6543` / `*.pooler.supabase.com`)** is automatically detected by `Settings.is_transaction_pooler`, disabling `psycopg` server-side prepared statements (`prepare_threshold=None`) to prevent `DuplicatePreparedStatement` errors.
 
 ---
 
-## 6. Database Migration Commands
+## 5. Migration & Verification Commands
 
 Run from the repository root (`AI_Resume_Screener/`):
 
 ```bash
-# Apply all pending migrations (auto-stamps legacy schema.sql databases)
-npm run db:migrate
-
-# Check current DB revision vs Alembic head
-npm run db:status
-
-# Autogenerate a new migration after updating backend/app/models/*
-npm run db:revision -- "add_new_column"
-
-# Roll back the last migration
-npm run db:downgrade
-
-# Render raw PostgreSQL DDL offline without connecting to Supabase
-npm run db:sql
+npm run db:migrate                      # Apply all pending migrations (with auto-stamp)
+npm run db:status                       # Compare current DB revision against Alembic head
+npm run db:revision -- "add_column"     # Autogenerate a new migration from backend/app/models/*
+npm run db:downgrade                    # Roll back the most recent migration
+npm run db:sql                          # Preview offline PostgreSQL DDL without connecting to DB
 ```
 
-Verify live database connectivity and the active Alembic revision anytime via `GET http://localhost:8000/health` (`database.alembic_revision` and `supabase.connected`).
+Verify live PostgreSQL connectivity, active `alembic_revision`, and Supabase Storage reachability via `GET http://localhost:8000/health`.
 
 ---
 
-## 7. Files in This Folder
+## 6. Files in This Folder & Security Features
+
+### Folder Contents
 
 | File | Purpose |
 |---|---|
@@ -117,11 +106,8 @@ Verify live database connectivity and the active Alembic revision anytime via `G
 | `functions.sql` | Reference SQL snapshot for `public.match_jobs_for_resume(query_embedding VECTOR(768))` (also created in `0001_initial_schema.py` for SQL/RPC compatibility; backend matching now runs natively via SQLAlchemy + `pgvector`). |
 | `docs/README.md` | This documentation file. |
 
----
-
-## 8. Extensions, Security & Schema Guards
-
+### Extensions, Security & Schema Guards
 - **`pgvector` (`vector`)**: Stores 768-dimensional Gemini embeddings in `jobs.embedding` and `resumes.embedding` with HNSW cosine-ops indexes (`idx_jobs_embedding_hnsw`, `idx_resumes_embedding_hnsw`).
 - **Row Level Security (RLS)**: Protects direct Supabase client table and storage access by user role and ownership (`auth.uid()`).
 - **Private Storage Bucket (`resumes`)**: Keeps candidate PDFs private (`public = FALSE`) outside PostgreSQL rows.
-- **Alembic Schema Guard (`backend/alembic/env.py`)**: `include_object` restricts `--autogenerate` strictly to application-owned `public` tables so Supabase platform schemas (`auth`, `storage`, `realtime`) are never modified or dropped.
+- **Alembic Schema Guard (`backend/alembic/env.py`)**: `include_object` scopes `--autogenerate` strictly to application-owned `public` tables so Supabase platform schemas (`auth`, `storage`, `realtime`) are never modified or dropped.
