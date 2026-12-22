@@ -1,3 +1,7 @@
+-- Reference SQL snapshot matching Alembic baseline revision `0001_initial_schema`.
+-- Automated schema management now runs via SQLAlchemy + Alembic in `backend/alembic/`.
+-- See `supabase/docs/README.md` for migration commands and legacy auto-stamping behavior.
+
 -- Enable pgvector extension for semantic embeddings
 CREATE EXTENSION IF NOT EXISTS vector;
 

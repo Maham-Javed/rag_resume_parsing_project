@@ -1,10 +1,12 @@
-from supabase import Client
+from sqlalchemy.orm import Session
+
+from app.models.job import Job
+from app.repositories.job_repository import JobRepository
 
 
-def find_matching_active_jobs(client: Client, resume_embedding: list[float]) -> list[dict]:
-    """Retrieve all active jobs with semantic similarity scores via pgvector RPC."""
-    response = client.rpc(
-        "match_jobs_for_resume",
-        {"query_embedding": resume_embedding},
-    ).execute()
-    return list(response.data or [])
+def find_matching_active_jobs(
+    db: Session,
+    resume_embedding: list[float],
+) -> list[tuple[Job, float]]:
+    """Retrieve all active jobs with pgvector cosine similarity scores via SQLAlchemy."""
+    return JobRepository.find_active_matching_jobs(db, resume_embedding)

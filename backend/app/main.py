@@ -1,17 +1,17 @@
 import logging
 from contextlib import asynccontextmanager
-from typing import Literal
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
-from supabase import Client
 
+from app.api.auth import router as auth_router
+from app.api.health import router as health_router
 from app.api.jobs import router as jobs_router
 from app.api.resumes import router as resumes_router
 from app.core.config import get_settings
-from app.core.security import AuthenticatedUser, get_current_user
-from app.database.supabase import check_supabase_connection, get_admin_supabase
+from app.database.migrations import run_migrations
+from app.database.session import dispose_engine
 
 logging.basicConfig(
     level=logging.INFO,
@@ -24,104 +24,67 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Validate required environment variables on application startup."""
+    """Validate config, run automatic Alembic migrations on startup, and dispose DB pool."""
     missing = []
+    if not settings.database_url:
+        missing.append("DATABASE_URL")
     if not settings.supabase_url:
         missing.append("SUPABASE_URL")
     if not settings.supabase_service_role_key:
         missing.append("SUPABASE_SERVICE_ROLE_KEY")
     if not settings.gemini_api_key:
         missing.append("GEMINI_API_KEY")
+
     if missing:
         logger.warning("Missing required environment variables: %s", ", ".join(missing))
     else:
         logger.info("Environment configuration validated successfully.")
-    yield
 
-
-app = FastAPI(
-    title="AI Resume Screener & Auto-Shortlisting API",
-    version="0.1.0",
-    description="Backend API for AI Resume Screener & Auto-Shortlisting Tool",
-    lifespan=lifespan,
-)
-
-
-@app.exception_handler(Exception)
-async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-    """Catch unhandled exceptions and return consistent JSON without leaking stack traces."""
-    logger.exception("Unhandled error on %s %s: %s", request.method, request.url.path, exc)
-    return JSONResponse(
-        status_code=500,
-        content={"detail": "An unexpected internal error occurred."},
-    )
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[settings.frontend_url] if settings.frontend_url else ["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-app.include_router(jobs_router)
-app.include_router(resumes_router)
-
-
-@app.get("/health", tags=["Health"])
-def health_check() -> dict:
-    """Return service health and Supabase connection status."""
-    supabase_status = check_supabase_connection()
-    return {
-        "status": "ok",
-        "supabase": supabase_status,
-    }
-
-
-class SignUpRequest(BaseModel):
-    """Payload for creating a new user account without email confirmation."""
-
-    email: str = Field(..., min_length=5)
-    password: str = Field(..., min_length=6)
-    full_name: str = Field(..., min_length=1, max_length=120)
-    role: Literal["HR", "Candidate"] = "Candidate"
-
-
-@app.post("/api/auth/signup", status_code=status.HTTP_201_CREATED, tags=["Auth"])
-def sign_up(
-    payload: SignUpRequest,
-    client: Client = Depends(get_admin_supabase),
-) -> dict:
-    """Create a confirmed Supabase Auth user with unique email and role metadata."""
+    if settings.auto_run_migrations and settings.sqlalchemy_database_url:
+        try:
+            run_migrations()
+        except Exception as exc:
+            logger.exception("Automatic Alembic migration failed on startup: %s", exc)
+            raise
 
     try:
-        response = client.auth.admin.create_user(
-            {
-                "email": payload.email.strip().lower(),
-                "password": payload.password,
-                "email_confirm": True,
-                "user_metadata": {
-                    "full_name": payload.full_name.strip(),
-                    "role": payload.role,
-                },
-            }
+        yield
+    finally:
+        dispose_engine()
+
+
+def create_app() -> FastAPI:
+    """FastAPI application factory."""
+    application = FastAPI(
+        title="AI Resume Screener & Auto-Shortlisting API",
+        version="0.2.0",
+        description="Backend API for AI Resume Screener & Auto-Shortlisting Tool",
+        lifespan=lifespan,
+    )
+
+    @application.exception_handler(Exception)
+    async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+        """Catch unhandled exceptions and return consistent JSON without leaking stack traces."""
+        logger.exception("Unhandled error on %s %s: %s", request.method, request.url.path, exc)
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "An unexpected internal error occurred."},
         )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
 
-    if response is None or response.user is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Unable to create user account",
-        )
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=[settings.frontend_url] if settings.frontend_url else ["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
-    return {"id": str(response.user.id), "email": response.user.email}
+    application.include_router(health_router)
+    application.include_router(auth_router)
+    application.include_router(jobs_router)
+    application.include_router(resumes_router)
+
+    return application
 
 
-@app.get("/api/auth/me", response_model=AuthenticatedUser, tags=["Auth"])
-def get_me(current_user: AuthenticatedUser = Depends(get_current_user)) -> AuthenticatedUser:
-    """Return the authenticated user's profile and role."""
-    return current_user
+app = create_app()

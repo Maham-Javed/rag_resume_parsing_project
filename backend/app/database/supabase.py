@@ -1,5 +1,6 @@
 from functools import lru_cache
 from typing import Optional
+
 from fastapi import HTTPException, status
 from supabase import Client, create_client
 
@@ -13,10 +14,7 @@ def _create_cached_client(url: str, key: str) -> Client:
 
 
 def get_supabase_client(use_service_role: bool = False) -> Optional[Client]:
-    """Return a cached Supabase client using configured URL and API key.
-
-    Returns None if required Supabase credentials are not configured yet.
-    """
+    """Return a cached Supabase client for Auth and Storage operations."""
     settings = get_settings()
     if not settings.supabase_url:
         return None
@@ -33,7 +31,7 @@ def get_supabase_client(use_service_role: bool = False) -> Optional[Client]:
 
 
 def get_admin_supabase() -> Client:
-    """FastAPI dependency returning a service-role Supabase client or raising 500."""
+    """FastAPI dependency returning a service-role Supabase client (Auth/Storage)."""
     client = get_supabase_client(use_service_role=True)
     if client is None:
         raise HTTPException(
@@ -44,7 +42,7 @@ def get_admin_supabase() -> Client:
 
 
 def check_supabase_connection() -> dict:
-    """Verify Supabase connectivity by running a lightweight PostgreSQL query."""
+    """Verify Supabase Auth/Storage client configuration and reachability."""
     settings = get_settings()
     if not settings.supabase_url or not (
         settings.supabase_service_role_key or settings.supabase_anon_key
@@ -58,8 +56,7 @@ def check_supabase_connection() -> dict:
         client = get_supabase_client(use_service_role=bool(settings.supabase_service_role_key))
         if client is None:
             return {"connected": False, "reason": "Failed to initialize Supabase client."}
-        # Lightweight query against public.users to verify real database reachability
-        client.table("users").select("id").limit(1).execute()
+        client.storage.list_buckets()
         return {"connected": True, "url": settings.supabase_url}
     except Exception as exc:
         return {"connected": False, "reason": str(exc)}

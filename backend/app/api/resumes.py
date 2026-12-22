@@ -1,12 +1,28 @@
 import re
 import uuid
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile, status
+
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    HTTPException,
+    Query,
+    UploadFile,
+    status,
+)
+from sqlalchemy.orm import Session
 from supabase import Client
 
 from app.core.security import AuthenticatedUser, require_candidate
+from app.database.session import get_db
 from app.database.supabase import get_admin_supabase
+from app.models.resume import Resume
+from app.repositories.resume_repository import ResumeRepository
+from app.repositories.score_repository import ScoreRepository
 from app.schemas.resume import ResumeResponse, ResumeStatusResponse
 from app.schemas.score import ResumeResultResponse
+from app.services.storage_service import delete_resume_pdf, upload_resume_pdf
 from app.tasks.resume_processing import process_resume_task
 
 router = APIRouter(prefix="/api/resumes", tags=["Resumes"])
@@ -21,17 +37,17 @@ def _sanitize_filename(filename: str) -> str:
     return cleaned or "resume.pdf"
 
 
-def _to_resume_response(row: dict) -> ResumeResponse:
-    """Convert a database row from public.resumes into a ResumeResponse API model."""
+def _to_resume_response(resume: Resume) -> ResumeResponse:
+    """Serialize a Resume ORM model into a ResumeResponse API payload."""
     return ResumeResponse(
-        id=str(row["id"]),
-        candidate_id=str(row["candidate_id"]),
-        file_path=row["file_path"],
-        original_filename=row["original_filename"],
-        raw_text=row.get("raw_text"),
-        parsed_data=row.get("parsed_data"),
-        processing_status=row["processing_status"],
-        uploaded_at=row["uploaded_at"],
+        id=str(resume.id),
+        candidate_id=str(resume.candidate_id),
+        file_path=resume.file_path,
+        original_filename=resume.original_filename,
+        raw_text=resume.raw_text,
+        parsed_data=resume.parsed_data,
+        processing_status=resume.processing_status,  # type: ignore[arg-type]
+        uploaded_at=resume.uploaded_at,
     )
 
 
@@ -41,6 +57,7 @@ async def upload_resume(
     file: UploadFile = File(...),
     current_user: AuthenticatedUser = Depends(require_candidate),
     client: Client = Depends(get_admin_supabase),
+    db: Session = Depends(get_db),
 ) -> ResumeResponse:
     """Upload a PDF resume to private storage and trigger background AI processing."""
     filename = file.filename or "resume.pdf"
@@ -82,30 +99,25 @@ async def upload_resume(
     storage_path = f"{current_user.id}/{uuid.uuid4()}_{safe_name}"
 
     try:
-        client.storage.from_("resumes").upload(
-            path=storage_path,
-            file=pdf_bytes,
-            file_options={"content-type": "application/pdf"},
-        )
+        upload_resume_pdf(client, storage_path, pdf_bytes)
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Failed to upload resume to storage: {exc}",
         )
 
-    insert_data = {
-        "candidate_id": current_user.id,
-        "file_path": storage_path,
-        "original_filename": filename,
-        "processing_status": "Pending",
-    }
-
     try:
-        response = client.table("resumes").insert(insert_data).execute()
+        resume = ResumeRepository.create(
+            db,
+            candidate_id=uuid.UUID(current_user.id),
+            file_path=storage_path,
+            original_filename=filename,
+            processing_status="Pending",
+        )
     except Exception as exc:
         # Clean up uploaded file if DB insert fails
         try:
-            client.storage.from_("resumes").remove([storage_path])
+            delete_resume_pdf(client, storage_path)
         except Exception:
             pass
         raise HTTPException(
@@ -113,15 +125,8 @@ async def upload_resume(
             detail=f"Failed to create resume record: {exc}",
         )
 
-    if not response.data:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Resume creation returned no data",
-        )
-
-    resume_row = response.data[0]
-    background_tasks.add_task(process_resume_task, str(resume_row["id"]), storage_path)
-    return _to_resume_response(resume_row)
+    background_tasks.add_task(process_resume_task, resume.id, storage_path)
+    return _to_resume_response(resume)
 
 
 @router.get("", response_model=list[ResumeResponse])
@@ -129,44 +134,30 @@ def list_candidate_resumes(
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     current_user: AuthenticatedUser = Depends(require_candidate),
-    client: Client = Depends(get_admin_supabase),
+    db: Session = Depends(get_db),
 ) -> list[ResumeResponse]:
     """List resumes uploaded by the logged-in candidate with pagination."""
-    response = (
-        client.table("resumes")
-        .select(
-            "id, candidate_id, file_path, original_filename, raw_text, parsed_data, processing_status, uploaded_at"
-        )
-        .eq("candidate_id", current_user.id)
-        .order("uploaded_at", desc=True)
-        .range(offset, offset + limit - 1)
-        .execute()
+    resumes = ResumeRepository.list_by_candidate(
+        db,
+        uuid.UUID(current_user.id),
+        limit=limit,
+        offset=offset,
     )
-
-    return [_to_resume_response(row) for row in (response.data or [])]
+    return [_to_resume_response(resume) for resume in resumes]
 
 
 @router.get("/{resume_id}", response_model=ResumeResponse)
 def get_resume(
-    resume_id: str,
+    resume_id: uuid.UUID,
     current_user: AuthenticatedUser = Depends(require_candidate),
-    client: Client = Depends(get_admin_supabase),
+    db: Session = Depends(get_db),
 ) -> ResumeResponse:
     """Get details for a specific resume owned by the logged-in candidate."""
-    response = (
-        client.table("resumes")
-        .select(
-            "id, candidate_id, file_path, original_filename, raw_text, parsed_data, processing_status, uploaded_at"
-        )
-        .eq("id", resume_id)
-        .execute()
-    )
-
-    if not response.data:
+    resume = ResumeRepository.get_by_id(db, resume_id)
+    if resume is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found")
 
-    resume = response.data[0]
-    if str(resume["candidate_id"]) != current_user.id:
+    if str(resume.candidate_id) != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have permission to view this resume",
@@ -177,118 +168,90 @@ def get_resume(
 
 @router.get("/{resume_id}/status", response_model=ResumeStatusResponse)
 def get_resume_status(
-    resume_id: str,
+    resume_id: uuid.UUID,
     current_user: AuthenticatedUser = Depends(require_candidate),
-    client: Client = Depends(get_admin_supabase),
+    db: Session = Depends(get_db),
 ) -> ResumeStatusResponse:
     """Check the processing status of a candidate's resume."""
-    response = (
-        client.table("resumes")
-        .select("id, candidate_id, processing_status")
-        .eq("id", resume_id)
-        .execute()
-    )
-
-    if not response.data:
+    resume = ResumeRepository.get_by_id(db, resume_id)
+    if resume is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found")
 
-    resume = response.data[0]
-    if str(resume["candidate_id"]) != current_user.id:
+    if str(resume.candidate_id) != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have permission to view this resume status",
         )
 
     return ResumeStatusResponse(
-        id=str(resume["id"]),
-        processing_status=resume["processing_status"],
+        id=str(resume.id),
+        processing_status=resume.processing_status,  # type: ignore[arg-type]
     )
 
 
 @router.post("/{resume_id}/retry", response_model=ResumeStatusResponse)
 def retry_resume_processing(
-    resume_id: str,
+    resume_id: uuid.UUID,
     background_tasks: BackgroundTasks,
     current_user: AuthenticatedUser = Depends(require_candidate),
-    client: Client = Depends(get_admin_supabase),
+    db: Session = Depends(get_db),
 ) -> ResumeStatusResponse:
     """Re-trigger background processing for a failed or pending resume."""
-    response = (
-        client.table("resumes")
-        .select("id, candidate_id, file_path, processing_status")
-        .eq("id", resume_id)
-        .execute()
-    )
-    if not response.data:
+    resume = ResumeRepository.get_by_id(db, resume_id)
+    if resume is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found")
 
-    resume = response.data[0]
-    if str(resume["candidate_id"]) != current_user.id:
+    if str(resume.candidate_id) != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have permission to retry this resume",
         )
 
-    client.table("resumes").update({"processing_status": "Pending"}).eq("id", resume_id).execute()
-    background_tasks.add_task(process_resume_task, resume_id, resume["file_path"])
-    return ResumeStatusResponse(id=resume_id, processing_status="Pending")
+    ResumeRepository.update_status(db, resume_id, "Pending")
+    background_tasks.add_task(process_resume_task, resume.id, resume.file_path)
+    return ResumeStatusResponse(id=str(resume.id), processing_status="Pending")
 
 
 @router.get("/{resume_id}/results", response_model=list[ResumeResultResponse])
 def get_resume_results(
-    resume_id: str,
+    resume_id: uuid.UUID,
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     current_user: AuthenticatedUser = Depends(require_candidate),
-    client: Client = Depends(get_admin_supabase),
+    db: Session = Depends(get_db),
 ) -> list[ResumeResultResponse]:
     """Get job matching and evaluation results for a candidate's resume."""
-    resume_resp = (
-        client.table("resumes")
-        .select("id, candidate_id")
-        .eq("id", resume_id)
-        .execute()
-    )
-    if not resume_resp.data:
+    resume = ResumeRepository.get_by_id(db, resume_id)
+    if resume is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found")
 
-    if str(resume_resp.data[0]["candidate_id"]) != current_user.id:
+    if str(resume.candidate_id) != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have permission to view results for this resume",
         )
 
-    scores_resp = (
-        client.table("scores")
-        .select(
-            "id, resume_id, job_id, similarity_score, evaluation_score, strengths, weaknesses, "
-            "verdict, explanation, status, created_at, jobs(title, description, is_active)"
-        )
-        .eq("resume_id", resume_id)
-        .order("evaluation_score", desc=True)
-        .range(offset, offset + limit - 1)
-        .execute()
-    )
+    scores = ScoreRepository.list_for_resume(db, resume_id, limit=limit, offset=offset)
 
     results: list[ResumeResultResponse] = []
-    for row in scores_resp.data or []:
-        job_info = row.get("jobs") or {}
+    for score in scores:
+        job = score.job
         results.append(
             ResumeResultResponse(
-                id=str(row["id"]),
-                resume_id=str(row["resume_id"]),
-                job_id=str(row["job_id"]),
-                job_title=job_info.get("title", "Unknown Job"),
-                job_description=job_info.get("description", ""),
-                is_active=bool(job_info.get("is_active", False)),
-                similarity_score=row.get("similarity_score"),
-                evaluation_score=row.get("evaluation_score"),
-                strengths=list(row.get("strengths") or []),
-                weaknesses=list(row.get("weaknesses") or []),
-                verdict=row.get("verdict"),
-                explanation=row.get("explanation"),
-                status=row["status"],
-                created_at=row["created_at"],
+                id=str(score.id),
+                resume_id=str(score.resume_id),
+                job_id=str(score.job_id),
+                job_title=job.title if job else "Unknown Job",
+                job_description=job.description if job else "",
+                is_active=bool(job.is_active) if job else False,
+                similarity_score=score.similarity_score,
+                evaluation_score=score.evaluation_score,
+                strengths=list(score.strengths or []),
+                weaknesses=list(score.weaknesses or []),
+                verdict=score.verdict,  # type: ignore[arg-type]
+                explanation=score.explanation,
+                status=score.status,  # type: ignore[arg-type]
+                created_at=score.created_at,
             )
         )
 

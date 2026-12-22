@@ -1,12 +1,16 @@
 import logging
+import uuid
 from typing import Callable, Literal
+
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
-
+from sqlalchemy.orm import Session
 from supabase import Client
 
+from app.database.session import get_db
 from app.database.supabase import get_admin_supabase
+from app.repositories.user_repository import UserRepository
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +19,7 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 
 class AuthenticatedUser(BaseModel):
-    """Authenticated user profile and role resolved from Supabase Auth + Users table."""
+    """Authenticated user profile and role resolved from Supabase Auth + SQLAlchemy."""
 
     id: str
     email: str
@@ -26,8 +30,9 @@ class AuthenticatedUser(BaseModel):
 def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     client: Client = Depends(get_admin_supabase),
+    db: Session = Depends(get_db),
 ) -> AuthenticatedUser:
-    """Verify the Supabase JWT and load the user's profile and role from public.users."""
+    """Verify the Supabase JWT and load the user's profile and role via SQLAlchemy."""
     if credentials is None or not credentials.credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -35,7 +40,6 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # Verify the JWT directly against Supabase Auth (supports both legacy HS256 and ECC/JWKS keys)
     try:
         auth_response = client.auth.get_user(credentials.credentials)
     except Exception as exc:
@@ -53,34 +57,26 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    user_id = str(auth_response.user.id)
-
     try:
-        profile_resp = (
-            client.table("users")
-            .select("id, email, full_name, role")
-            .eq("id", user_id)
-            .single()
-            .execute()
-        )
-    except Exception:
+        user_uuid = uuid.UUID(str(auth_response.user.id))
+    except ValueError:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="User profile not found",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid user identifier in authentication token",
         )
 
-    profile = profile_resp.data
-    if not profile or profile.get("role") not in ("HR", "Candidate"):
+    profile = UserRepository.get_by_id(db, user_uuid)
+    if profile is None or profile.role not in ("HR", "Candidate"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="User profile or role is invalid",
+            detail="User profile not found or role is invalid",
         )
 
     return AuthenticatedUser(
-        id=str(profile["id"]),
-        email=str(profile["email"]),
-        full_name=str(profile["full_name"]),
-        role=profile["role"],
+        id=str(profile.id),
+        email=profile.email,
+        full_name=profile.full_name,
+        role=profile.role,  # type: ignore[arg-type]
     )
 
 

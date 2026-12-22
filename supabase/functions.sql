@@ -1,3 +1,7 @@
+-- Reference SQL snapshot matching Alembic baseline revision `0001_initial_schema`.
+-- Automated deployment of this function is handled by `backend/alembic/versions/0001_initial_schema.py`.
+-- Note: Backend matching now executes natively via SQLAlchemy + pgvector (`JobRepository`).
+
 -- Vector similarity search RPC for matching a resume embedding against all active jobs
 CREATE OR REPLACE FUNCTION public.match_jobs_for_resume(
     query_embedding VECTOR(768)

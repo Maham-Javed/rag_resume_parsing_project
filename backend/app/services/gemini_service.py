@@ -42,21 +42,26 @@ def _invoke_structured_with_fallback(
             return chain.invoke(variables)
         except Exception as exc:
             last_error = exc
-            logger.warning("Gemini model %s failed (%s); trying fallback if available.", model_name, exc)
+            logger.warning(
+                "Gemini model %s failed (%s); trying fallback if available.",
+                model_name,
+                exc,
+            )
 
     assert last_error is not None
     raise last_error
 
 
 def parse_resume_with_gemini(raw_text: str) -> dict:
-    """Parse raw resume text into a validated structured JSON dictionary using LangChain + Gemini."""
+    """Parse raw resume text into a structured JSON dict using LangChain + Gemini."""
     prompt = ChatPromptTemplate.from_messages(
         [
             (
                 "system",
                 "You are an accurate resume parser. Extract only information explicitly present "
-                "in the resume text. Do not invent or assume missing details. Leave missing string "
-                "fields as empty strings, missing lists as empty lists, and missing years_of_experience as 0.",
+                "in the resume text. Do not invent or assume missing details. Leave missing "
+                "string fields as empty strings, missing lists as empty lists, and missing "
+                "years_of_experience as 0.",
             ),
             (
                 "human",
@@ -85,11 +90,12 @@ def evaluate_candidate_with_gemini(
             (
                 "system",
                 "You are an objective technical recruiter assistant providing decision support. "
-                "Evaluate the candidate strictly on job-related qualifications, skills, experience, "
-                "and requirements evidenced in the parsed resume versus the job description. "
-                "Do not consider protected or irrelevant personal characteristics. "
-                "Base your evaluation_score (0 to 100), strengths, weaknesses, missing_requirements, "
-                "verdict ('Strong Match', 'Potential Match', or 'Low Match'), and explanation on concrete evidence.",
+                "Evaluate the candidate strictly on job-related qualifications, skills, "
+                "experience, and requirements evidenced in the parsed resume versus the job "
+                "description. Do not consider protected or irrelevant personal characteristics. "
+                "Base your evaluation_score (0 to 100), strengths, weaknesses, "
+                "missing_requirements, verdict ('Strong Match', 'Potential Match', or "
+                "'Low Match'), and explanation on concrete evidence.",
             ),
             (
                 "human",

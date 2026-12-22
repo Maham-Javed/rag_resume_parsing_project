@@ -4,7 +4,15 @@
   "version": "1.0.0",
   "description": "AI Resume Screener & Auto-Shortlisting Tool",
   "scripts": {
-    "dev": "concurrently -n BACKEND,FRONTEND -c blue,green \"cd backend && .\\venv\\Scripts\\uvicorn.exe app.main:app --reload --port 8000\" \"npm --prefix frontend run dev\""
+    "dev": "concurrently -n BACKEND,FRONTEND -c blue,green \"cd backend && .\\venv\\Scripts\\uvicorn.exe app.main:app --reload --port 8000\" \"npm --prefix frontend run dev\"",
+    "db:migrate": "cd backend && .\\venv\\Scripts\\python.exe manage.py db migrate",
+    "db:status": "cd backend && .\\venv\\Scripts\\python.exe manage.py db status",
+    "db:revision": "cd backend && .\\venv\\Scripts\\python.exe manage.py db revision -m",
+    "db:downgrade": "cd backend && .\\venv\\Scripts\\python.exe manage.py db downgrade",
+    "db:sql": "cd backend && .\\venv\\Scripts\\python.exe manage.py db sql",
+    "backend:lint": "cd backend && .\\venv\\Scripts\\python.exe -m ruff check app alembic tests manage.py",
+    "backend:test": "cd backend && .\\venv\\Scripts\\python.exe -m pytest -q",
+    "backend:check": "cd backend && .\\venv\\Scripts\\python.exe manage.py check"
   },
   "devDependencies": {
     "concurrently": "^9.1.0"
